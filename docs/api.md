@@ -1,132 +1,48 @@
 # REST API
 
-本地基址为 `http://127.0.0.1:8787/api/v1`。请求体使用 `Content-Type: application/json`。除健康检查、注册和两种登录外，均需 `Authorization: Bearer <token>`。所有 `/admin` 接口额外校验管理员角色。
+根路径为 `/api/v1`。JSON 成功响应为 `{"data": ..., "error": null}`，错误响应为 `{"data": null, "error":{"code":"…","message":"…"}}`。除健康检查、注册和登录外，请求需要 `Authorization: Bearer <token>`。管理接口额外要求管理员角色。分页响应包含 `items`、`page`、`pageSize`、`hasMore`，每页最多 50 项。
 
-```json
-{"data":{"status":"ok"},"error":null}
-```
+## 认证、书目与推荐
 
-```json
-{"data":null,"error":{"code":"OUT_OF_STOCK","message":"这本书已经借完了"}}
-```
-
-列表通用参数为 `page`（默认 1）和 `pageSize`（默认 20，最大 50）。有分页的接口返回 `{items,page,pageSize,hasMore}`。时间戳为 UTC Unix 毫秒。新增使用 201，查询与幂等重放使用 200。
-
-| HTTP | 常见错误码 |
+| 方法与路径 | 用途 |
 | --- | --- |
-| 400 | `INVALID_INPUT`、`INVALID_JSON`、`INVALID_CATEGORY`、`IDEMPOTENCY_KEY_REQUIRED` |
-| 401 | `INVALID_CREDENTIALS`、`UNAUTHORIZED` |
-| 403 | `FORBIDDEN` |
-| 404 | `BOOK_NOT_FOUND`、`BORROW_NOT_FOUND`、`NOTICE_NOT_FOUND`、`CATEGORY_NOT_FOUND`、`NOT_FOUND` |
-| 409 | `ACCOUNT_EXISTS`、`ISBN_EXISTS`、`CATEGORY_EXISTS`、`CATEGORY_IN_USE`、`COPIES_IN_USE`、`ALREADY_BORROWED`、`OUT_OF_STOCK`、`BORROW_LIMIT`、`ALREADY_RETURNED`、`OVERDUE`、`RENEWAL_LIMIT`、`IDEMPOTENCY_CONFLICT` |
-| 413 | `BODY_TOO_LARGE`，请求体上限 32 KiB |
-| 429 | `RATE_LIMITED` |
-| 500 | `INTERNAL_ERROR` |
+| `GET /health` | 健康检查 |
+| `POST /auth/register` | 提交 `studentNo`、`password`、`nickname`，创建学生账号并返回会话 |
+| `POST /auth/login`、`POST /auth/admin/login` | 按账号和密码返回会话 |
+| `POST /auth/logout` | 撤销当前会话 |
+| `GET /users/me`、`PATCH /users/me` | 查询、更新基础资料 |
+| `GET /users/me/preferences`、`PUT /users/me/preferences` | 读取或整体更新 `categoryIds` |
+| `GET /categories`、`GET /books` | 分类及搜索，图书支持 `q`、`categoryId`、`sort=newest\|popular` |
+| `GET /books/{id}` | 书目、收藏状态、当前登记 ID 与相似图书 |
+| `GET /favorites`、`PUT /favorites/{bookId}`、`DELETE /favorites/{bookId}` | 查询、添加和取消收藏 |
+| `POST /behaviors` | 提交 `{"bookId":"…","kind":"view"}`，记录一次图书浏览 |
+| `GET /recommendations`、`GET /recommendations/home` | 推荐分页与首页聚合，每项个性化推荐返回书目、评分和理由 |
 
-## 认证和个人信息
+`borrowCount` 由未删除的应用登记计算，包含历史归还。首页包含 `recommended`、`categories` 和 `popular`。Android 在 Room 计算首页到期摘要。
 
-| 方法及路径 | 请求数据 | `data` |
-| --- | --- | --- |
-| GET `/health` | 无 | `{status}` |
-| POST `/auth/register` | `{studentNo,password,nickname}` | `{user,token,expiresAt}` |
-| POST `/auth/login` | `{studentNo,password}` | `{user,token,expiresAt}` |
-| POST `/auth/admin/login` | `{studentNo,password}`，`studentNo` 提供管理员账号 | `{user,token,expiresAt}` |
-| POST `/auth/logout` | 无 | `{signedOut}` |
-| GET `/users/me` | 无 | User |
-| PATCH `/users/me` | `{nickname,avatarUrl,college,major}`，头像是 HTTPS 链接或 `null` | User |
-| GET `/users/me/preferences` | 无 | `{categoryIds}` |
-| PUT `/users/me/preferences` | `{categoryIds}`，空数组清除偏好 | `{categoryIds}` |
+## 借阅登记与提醒设置
 
-User 包含 `id,studentNo,nickname,avatarUrl,college,major,role,createdAt`。学生账号使用 4–24 位字母或数字，服务端统一转为大写。密码长度为 8–96 字符。会话有效期 30 天，退出撤销当前 Token。登录对每来源和来源加账号应用 15 分钟窗口，分别最多 40 次和 8 次，注册为每来源 20 次。
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /borrows?status=active\|returned` | 分页查询本账号当前或已归还记录，默认当前 |
+| `GET /borrows/{id}` | 查询自己的单条有效登记 |
+| `POST /borrows` | 请求头 `Idempotency-Key` 使用 UUID，正文包含 `bookId`、`borrowedDate`、`dueDate` |
+| `PATCH /borrows/{id}` | 提交 `{"dueDate":"YYYY-MM-DD"}` 修改应还日，或提交 `{"returnedDate":"YYYY-MM-DD"}` 标记归还 |
+| `DELETE /borrows/{id}` | 删除错误登记，重复调用返回 `{"deleted":true}` |
+| `GET /borrows/snapshot` | 一次读取本账号全部有效当前借阅 `loans` 与提醒 `settings`，用于覆盖 Room 快照 |
+| `GET /settings/reminders`、`PUT /settings/reminders` | 读取或更新 `{"enabled":true,"stages":[7,3,1,0,-1]}` |
 
-## 馆藏、推荐和行为
+借阅响应包含 `id`、`userId`、`book`（含图书 `id`）、`borrowedDate`、`dueDate`、`returnedDate`、`createdAt` 和 `updatedAt`。日期为上海自然日，`returnedDate` 可为空。登记成功返回 201，同一请求安全重放返回 200。重用 UUID 提交不同日期或书目返回 409。跨账号访问和已删除记录返回 404。相同归还日期重放返回现有记录，改期仅适用于当前未归还登记。
 
-| 方法及路径 | 请求数据 | `data` |
-| --- | --- | --- |
-| GET `/categories` | 无 | `[{id,name,sortOrder,bookCount}]`，数量统计在架图书 |
-| GET `/books` | 分页，`q`、`categoryId`、`sort=newest\|popular` | Book 分页 |
-| GET `/books/:id` | 图书 ID | `{book,favorite,activeBorrowId,loanDays,similar}` |
-| GET `/recommendations` | 分页 | `{book,score,reason}` 分页，最多 12 项 |
-| GET `/recommendations/home` | 无 | `{recommended,categories,popular,recent,upcoming}` |
-| GET `/favorites` | 分页 | Book 分页 |
-| PUT `/favorites/:bookId` | 无 | `{favorite:true}` |
-| DELETE `/favorites/:bookId` | 无 | `{favorite:false}` |
-| POST `/behaviors` | `{bookId,kind:"view"}` | `{recorded}` |
-| GET `/behaviors/history` | 分页 | 去重后的 Book 分页 |
+## 数据管理
 
-Book 包含 `id,title,author,publisher,isbn,categoryId,categoryName,description,location,coverUrl,totalCopies,availableCopies,borrowCount,listed,createdAt,tags`。学生列表仅返回在架图书。本人尚未归还的下架图书仍能访问详情。浏览以同一用户、图书、UTC 日期合并写入。收藏和借阅行为由相应的业务接口记录。
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /admin/books`、`GET /admin/books/{id}` | 分页检索目录并查看单本，包括停用书目 |
+| `POST /admin/books`、`PUT /admin/books/{id}` | 写入书目、分类和标签 |
+| `PATCH /admin/books/{id}/listing` | 用 `{"listed":true}` 启用，用 `false` 停用 |
+| `GET /admin/categories`、`POST /admin/categories`、`PUT /admin/categories/{id}`、`DELETE /admin/categories/{id}` | 维护分类，仍有关联图书的分类返回 409 |
+| `GET /admin/users` | 查询基础用户资料 |
+| `GET /admin/borrows`、`PATCH /admin/borrows/{id}` | 按关键词、用户和状态查询，或更正有效当前记录的应还日 |
 
-## 借阅
-
-| 方法及路径 | 请求数据 | `data` |
-| --- | --- | --- |
-| GET `/borrows` | 分页，`status=active\|returned`，默认 `active` 包含逾期 | Loan 分页 |
-| GET `/borrows/:id` | 借阅 ID | Loan |
-| POST `/borrows` | `{bookId}` | Loan |
-| POST `/borrows/:id/renew` | 无 | Loan |
-| POST `/borrows/:id/return` | 无 | Loan |
-
-Loan 包含 `id,book,borrowedAt,dueAt,returnedAt,status,remainingDays,renewals,renewalLimit,renewalDays,canRenew`。`status` 是 `active`、`overdue` 或 `returned`，`remainingDays` 以馆务日历计算。
-
-三个写操作都要求 `Idempotency-Key` 为 UUID。发送失败或超时后用同一个 UUID 重试同一个操作。服务端返回记录的当前状态，成功操作不会再次扣库存或续借。复用已成功的借阅请求号来借另一册，或复用已成功的续借、归还请求号来修改其他记录，会返回 409。
-
-## 通知和提醒
-
-| 方法及路径 | 请求数据 | `data` |
-| --- | --- | --- |
-| GET `/settings/reminders` | 无 | `{enabled,stages}` |
-| PUT `/settings/reminders` | `{enabled,stages}`，节点为 `7,3,1,0,-1` 的子集 | 已保存设置 |
-| POST `/notifications/sync` | 无 | `{items}`，当前匹配的 Notice 列表 |
-| GET `/notifications` | 分页 | Notice 分页 |
-| POST `/notifications/:id/read` | 通知 ID，路径参数可做 URL 编码 | `{readAt}` |
-| POST `/notifications/debug` | `{borrowId,stage}`，仅本地开发配置可用 | 演示 Notice |
-
-Notice 包含 `id,borrowId,dueAt,stage,title,body,createdAt,readAt,resolvedAt`。`stage=-1` 表示逾期。通知生成时 `readAt` 和 `resolvedAt` 均为空，阅读和借阅状态更新分别写入这两个字段。演示通知 ID 使用 `preview.` 前缀。
-
-## 管理后台
-
-| 方法及路径 | 请求数据 | `data` |
-| --- | --- | --- |
-| GET `/admin/dashboard` | 无 | `{summary,last7Days,popular}` |
-| GET `/admin/books` | 分页，`q,categoryId,sort,listing,stock` | Book 分页 |
-| GET `/admin/books/:id` | 图书 ID | Book |
-| POST `/admin/books` | BookInput | Book |
-| PUT `/admin/books/:id` | BookInput | Book |
-| PATCH `/admin/books/:id/listing` | `{listed}` | `{id,listed}` |
-| GET `/admin/categories` | 无 | 分类数组 |
-| POST `/admin/categories` | `{name,sortOrder}` | 新分类 |
-| PUT `/admin/categories/:id` | `{name,sortOrder}` | `{id,name,sortOrder}` |
-| DELETE `/admin/categories/:id` | 分类 ID | `{deleted}`，只允许删除没有馆藏的分类 |
-| GET `/admin/users` | 分页，`q` 匹配账号或昵称，`role=all\|student\|admin` | User 分页 |
-| GET `/admin/borrows` | 分页，`q` 匹配书名、学号或昵称，`userId`，`status=all\|active\|overdue\|returned` | 带 `studentNo,nickname` 的 Loan 分页 |
-
-BookInput 包含 `title,author,publisher,isbn,categoryId,description,location,coverUrl,totalCopies,tags`。ISBN 支持 10 或 13 位格式，提交时移除连字符。馆藏总量为 0–9999 的整数。标签为至多 12 个字符串。已有借出的图书必须预留该数量。列表 `listing` 支持 `all,listed,unlisted`，`stock` 支持 `all,none`。
-
-概览 `summary` 包含 `listedBooks,outOfStock,students,activeLoans,overdueLoans`。近七天由馆务日历切分，空白日期返回零。
-
-## PowerShell 示例
-
-```powershell
-$base = 'http://127.0.0.1:8787/api/v1'
-$login = Invoke-RestMethod "$base/auth/login" -Method Post -ContentType 'application/json' -Body (
-    @{studentNo='20260001'; password='CampusDemo26!'} | ConvertTo-Json
-)
-$headers = @{Authorization = "Bearer $($login.data.token)"}
-$catalog = Invoke-RestMethod "$base/books?categoryId=computer&sort=newest&page=1" -Headers $headers
-$searchQ = [uri]::EscapeDataString('给初学者的操作系统')
-Invoke-RestMethod "$base/books?q=$searchQ" -Headers $headers
-
-$borrowHeaders = $headers.Clone()
-$borrowHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString()
-$loan = Invoke-RestMethod "$base/borrows" -Headers $borrowHeaders -Method Post -ContentType 'application/json' -Body (
-    @{bookId='demo-002'} | ConvertTo-Json
-)
-$loanId = $loan.data.id
-$borrowHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString()
-Invoke-RestMethod "$base/borrows/$loanId/renew" -Headers $borrowHeaders -Method Post
-$borrowHeaders['Idempotency-Key'] = [guid]::NewGuid().ToString()
-Invoke-RestMethod "$base/borrows/$loanId/return" -Headers $borrowHeaders -Method Post
-
-Invoke-RestMethod "$base/notifications/sync" -Headers $headers -Method Post
-Invoke-RestMethod "$base/auth/logout" -Headers $headers -Method Post
-```
+新版客户端与新版 Worker 配套。原借阅交易动作、服务端通知及馆务统计路径已退役。

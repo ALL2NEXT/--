@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { ApiError, body, key, ok, optionalHttps, pageOf, pagination, text, validate, type AppEnv } from '../core.ts'
 import { bookFields, bookSource, getBook, toBook } from '../repositories/catalog.ts'
+import { campusDate } from '../services/campus-date.ts'
 import { profileFields, type Profile } from './auth.ts'
 
 export const users = new Hono<AppEnv>()
@@ -59,12 +60,8 @@ favorites.put('/:bookId', async c => {
   const id = validate(key, c.req.param('bookId'))
   const user = c.get('viewer').id
   const now = Date.now()
-  const [favorite] = await db.batch([
-    db.prepare(`INSERT OR IGNORE INTO favorites SELECT ?, b.id, ? FROM books b WHERE b.id = ? AND b.is_listed = 1`)
-      .bind(user, now, id),
-    db.prepare(`INSERT OR IGNORE INTO user_behaviors SELECT ?, ?, book_id, 'favorite', created_at
-      FROM favorites WHERE user_id = ? AND book_id = ?`).bind(user, `favorite:${id}`, user, id),
-  ])
+  const favorite = await db.prepare(`INSERT OR IGNORE INTO favorites
+    SELECT ?, b.id, ? FROM books b WHERE b.id = ? AND b.is_listed = 1`).bind(user, now, id).run()
   if (favorite.meta.changes === 0 && !await getBook(db, id)) {
     throw new ApiError(404, 'BOOK_NOT_FOUND', '图书不存在或已下架')
   }
@@ -75,10 +72,7 @@ favorites.delete('/:bookId', async c => {
   const db = c.env.DB
   const id = validate(key, c.req.param('bookId'))
   const user = c.get('viewer').id
-  await db.batch([
-    db.prepare('DELETE FROM favorites WHERE user_id = ? AND book_id = ?').bind(user, id),
-    db.prepare("DELETE FROM user_behaviors WHERE user_id = ? AND book_id = ? AND kind = 'favorite'").bind(user, id),
-  ])
+  await db.prepare('DELETE FROM favorites WHERE user_id = ? AND book_id = ?').bind(user, id).run()
   return ok(c, { favorite: false })
 })
 
@@ -86,19 +80,11 @@ behaviors.post('/', async c => {
   const { bookId } = await body(c, z.object({ bookId: key, kind: z.literal('view') }))
   const user = c.get('viewer').id
   const now = Date.now()
-  const date = new Date(now).toISOString().slice(0, 10)
+  const date = campusDate(now)
   const row = await c.env.DB.prepare(`INSERT INTO user_behaviors
     SELECT ?, ?, id, 'view', ? FROM books WHERE id = ? AND is_listed = 1
     ON CONFLICT(user_id, event_key) DO UPDATE SET created_at = excluded.created_at
     RETURNING book_id`).bind(user, `view:${bookId}:${date}`, now, bookId).first()
   if (!row) throw new ApiError(404, 'BOOK_NOT_FOUND', '图书不存在或已下架')
   return ok(c, { recorded: true })
-})
-
-behaviors.get('/history', async c => {
-  const input = validate(z.object(pagination), c.req.query())
-  return ok(c, await pageOf(c.env.DB, `SELECT ${bookFields} FROM ${bookSource}
-    JOIN (SELECT book_id, MAX(created_at) AS viewed_at FROM user_behaviors
-      WHERE user_id = ? AND kind = 'view' GROUP BY book_id) v ON v.book_id = b.id
-    WHERE b.is_listed = 1 ORDER BY v.viewed_at DESC, b.id`, [c.get('viewer').id], input, toBook))
 })

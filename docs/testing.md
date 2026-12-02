@@ -1,48 +1,140 @@
-# 测试与验收
+# 测试与交付
 
-本地验收日期为 2026-11-27。环境为 Windows、Node.js 24.15、JDK 17、Android 16 模拟器和 Chrome。
+验收于 2026-12-02 进行。工作区从 `4e8f48adf0653a6454ddb176abc4bf0f50aaae00` 开始，检查时没有基线后的本地提交或未提交改动。验证环境为 Windows、Node.js 24.15、JDK 17、Android SDK 36、Android 16 模拟器、Android 12 USB 真机和 Chrome。后端测试、真机功能验收及浏览器操作均使用隔离的本地 D1。
 
-## 自动化测试
+## 自动化结果
 
-| 检查 | 实际结果 | 覆盖内容 |
+| 命令或项目 | 结果 | 覆盖 |
 | --- | --- | --- |
-| `npm run check` | 通过 | Worker 与后台 TypeScript 检查、后台脚本构建 |
-| `npm test` | 7 项通过 | 推荐权重、冷启动、多样性、相似度、提醒节点和馆务日历边界 |
-| `npm run test:integration` | 8 项通过 | 启动隔离 Worker、迁移 D1 并重复初始化。验证登录退出、权限、搜索分页、偏好行为、并发借阅与幂等、库存、逾期、提醒更新及管理员操作 |
-| `wrangler deploy --dry-run` | 通过 | 打包 Worker 与后台静态资源 |
-| `:app:assembleDebug`、`:app:assembleRelease` | 通过 | 生成调试 APK 和未签名 Release APK |
-| `:app:lintDebug` | 通过 | 无错误。报告保留目标 API 和依赖版本更新建议 |
+| `npm ci` | 通过，最终审计 0 条告警 | 原锁定的开发工具间接依赖 `ws` 经覆盖锁定至 8.23.1 |
+| `npm run check` | 通过 | 后端及后台 TypeScript，管理后台构建 |
+| `npm test` | 8 项通过 | 画像、重复事件、衰减、解释、多样性、相似书及上海日期边界 |
+| `npm run test:integration` | 10 项通过 | 本地新库、原版与已精简旧库升级、认证授权、幂等、日期和所有权、缓存快照、管理员维护 |
+| `npm run eval:recommend` | 两次输出一致 | 固定种子、时序训练与留出、三种排序和三种指标 |
+| `wrangler deploy --dry-run --config wrangler.toml` | 通过 | 打包 Worker 与本地后台静态资源 |
+| `:app:assembleDebug` 与 `:app:assembleRelease` | 通过 | 生成 Debug APK 和未签名 Release APK。Release 配置关闭调试入口 |
+| `:app:lintDebug` | 0 错误，18 条警告 | 主要为目标 API、Gradle 及依赖更新建议 |
+| `:app:testDebugUnitTest` | 5 项通过 | 节点补偿、剩余与逾期、跨日、跨月、跨年及设备时区变化 |
+| `:app:assembleDebugAndroidTest` | 通过 | 生成设备测试包 |
+| Android 16 模拟器设备测试 | 4 项通过 | Room 1→2 实际迁移、离线存储投递、拒绝投递后的重试、失效通知集合、账号隔离 |
+| Android 12 USB 真机设备测试 | 1 项通过 | 通过实际 Retrofit 和 Worker 完成注册、偏好、推荐、收藏、登记、同步、改期、归还和删除 |
 
 ```powershell
 cd backend
+npm.cmd ci
 npm.cmd run check
 npm.cmd test
 npm.cmd run test:integration
+npm.cmd run eval:recommend
 ```
 
 ```powershell
 cd android
-.\gradlew.bat :app:assembleDebug :app:lintDebug :app:assembleRelease
+.\gradlew.bat :app:assembleDebug :app:assembleRelease :app:lintDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
 ```
 
-## 界面验收
+当前工作区在中文路径下首次运行 Gradle JVM 测试时，测试进程无法加载已编译的测试类。将同一工作区临时映射到 ASCII 盘符后，完整构建、Lint 和 JVM 测试通过。Windows 遇到该问题可从仓库根目录执行 `subst T: (Get-Location).Path`，在 `T:\android` 重跑，结束后从其他盘执行 `subst T: /D`。用未占用的盘符替代 `T:`。
 
-| 环境 | 走查内容 |
+## 实机与界面验收
+
+- Android 16 模拟器使用主学生账号同步三条当前登记。通知初始未授权。开启飞行模式并确认无默认网络后授予权限，恢复 App 前台，收到 7 天、3 天和首次逾期三条正式系统通知。通知正文展示图书、应还日期和实际剩余或逾期天数。
+- 离线点击逾期通知成功进入该书的借阅详情，该通知在再次回到前台后保持已清除。恢复网络后，在日期选择器把另一条记录改为当天到期，原节点通知清除，收到新应还日的当天通知。标记已归还后系统移除了该记录的通知。
+- 断网时关闭提醒，应用立即清除了剩余通知并显示设置等待同步。联网后读取隔离 Worker 的设置，确认开关已同步为关闭。
+- Chrome 实际登录数据后台并验证四个模块，编辑模拟书目标签和一条登记的应还日期。420 px 视口下宽表格在容器内滚动，页面宽度没有溢出。
+- Android 12 使用独立 `.qa` Debug 包和 USB 端口转发访问隔离 Worker。设备测试调用 App 的实际 Repository 注册并走完核心业务，测试包及端口映射在结束后移除。
+- Cloudflare 生产 D1 增量迁移已执行，十张保留表的行数一致，外键检查无异常。线上 Worker 与后台已切换，公网后台脚本与本次构建一致。
+- USB 真机使用原安装签名覆盖升级至 `1.1.0`。主机和真机的公网 HTTPS 健康检查均返回 HTTP 200。公网正式注册仍待验证，上一版公网注册故障原因尚未定位。
+
+Android 12 设备测试可按[部署说明](deployment.md)构建并安装 `.qa` Debug 包，再同时执行 `:app:assembleDebugAndroidTest` 并安装测试 APK。应用和测试 APK 应使用相同的 `campus.debugApi` 与 `campus.debugAppIdSuffix` 参数。运行前启动隔离的本机 Worker 并导入演示书目。
+
+```powershell
+adb -s <设备序列号> shell am instrument -w -e campusLocalWorker true -e class cn.campus.library.data.LocalWorkerSmokeTest cn.campus.library.qa.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+手工复现全流程见 [README 答辩演示](../README.md#答辩演示)。跨设备同步滞后、系统节电与强制停止限制见[本地提醒](reminder.md)。离线实验的结果与推断边界见[推荐实验](recommendation.md)。
+
+## 重构交付清单
+
+- 保留登录注册、个人资料、搜索与分类、收藏、阅读偏好、相似书目、混合推荐框架，以及管理员权限与基础数据维护。
+- 增强手动登记、上海自然日校验、并发与幂等防护、有效借阅对推荐的反馈、可复现推荐对照实验、离线提醒及账号分区。
+- 移除库存及借阅资格、借阅上限、固定借期与续借规则、借阅交易流水、馆务仪表盘、服务端通知接口、消息中心和浏览历史页面。
+- 错误登记采用逻辑删除以支持幂等防重。提醒设置本地先保存，联网后同步最新值。管理员的登记维护限于更正当前记录的应还日期。
+
+### 实际变更文件
+
+以下路径相对于项目根目录。
+
+#### Android
+
+| 操作 | 文件 |
 | --- | --- |
-| Android 16 模拟器 | 注册、设置阅读偏好并看到对应推荐，编辑个人资料。学生登录并在重启后恢复会话，从个人中心退出。打开推荐书，查看详情，收藏并取消，借阅、续借 15 天、归还。 |
-| Android 16 模拟器 | 通知权限申请成功。正式到期提醒进入对应借阅并标记为已读，连续两次回到前台没有再发同一条。设置页可发送演示通知并从系统通知栏进入选中的借阅。 |
-| Android 16 模拟器 | 断开网络后发现页显示错误，恢复连接并重试后按 ISBN 找到目标书目。检查了浅色与深色首页。 |
-| Chrome | 管理员登录，查看本地 D1 概览。新增和删除分类，搜索示例图书，修改并恢复库存，确认下架和重新上架。通过概览进入逾期筛选。 |
-| Chrome 420 px 视口 | 菜单和筛选可操作，宽表格在容器内横向滚动，页面没有整体横向溢出。 |
-| Cloudflare Worker 和远程 D1 | 健康检查、后台页面和脚本返回 200。管理员登录后确认 100 本在架图书。线上学生注册、首页推荐及退出通过，提醒演示接口返回 404。 |
-| Android 12 USB 真机 | 云端地址版 Release APK 安装并启动成功。以当前 `workers.dev` 地址从手机发起注册，未通过联机验证。 |
+| 修改 | `android/app/build.gradle.kts` |
+| 新增 | `android/app/schemas/cn.campus.library.reminders.ReminderDatabase/2.json` |
+| 新增 | `android/app/src/androidTest/java/cn/campus/library/data/LocalWorkerSmokeTest.kt` |
+| 新增 | `android/app/src/androidTest/java/cn/campus/library/reminders/ReminderDatabaseTest.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/data/LibraryApi.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/data/LibraryRepository.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/data/Models.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/LibraryApplication.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/MainActivity.kt` |
+| 新增 | `android/app/src/main/java/cn/campus/library/reminders/LibraryNotifier.kt` |
+| 新增 | `android/app/src/main/java/cn/campus/library/reminders/ReminderDatabase.kt` |
+| 新增 | `android/app/src/main/java/cn/campus/library/reminders/ReminderDelivery.kt` |
+| 新增 | `android/app/src/main/java/cn/campus/library/reminders/ReminderPlan.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/reminders/ReminderWork.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/ui/AccountScreens.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/ui/CatalogScreens.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/ui/Components.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/ui/LibraryRoot.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/ui/LoanScreens.kt` |
+| 修改 | `android/app/src/main/java/cn/campus/library/ui/ReminderScreens.kt` |
+| 新增 | `android/app/src/test/java/cn/campus/library/reminders/ReminderPlanTest.kt` |
 
-## 手工复现
+#### Worker / Web
 
-1. 从 README 启动本地服务和 Debug App。登录主学生账号，在「发现」输入书名、作者或 ISBN。打开一本可借图书，记录其可借数量。
-2. 收藏并借阅该书。在「借阅详情」续借一次后确认应还日变化，归还后回到图书详情检查库存恢复。
-3. 到「我的 → 提醒设置」允许通知，发送一条演示提醒并点开。真实提醒需要借阅恰好进入已启用节点，演示无需等待。
-4. 暂时断开模拟器网络，打开「发现」。恢复网络后点「重试」。
-5. 在 Web 后台登录，进入「图书管理」编辑馆藏总量，再用学生账号重新打开对应详情核对。点击概览的「逾期借阅」查看筛选结果。
+| 操作 | 文件 |
+| --- | --- |
+| 修改 | `backend/admin/app.ts` |
+| 新增 | `backend/experiments/recommend.mjs` |
+| 新增 | `backend/migrations/0002_loan_records.sql` |
+| 修改 | `backend/package-lock.json` |
+| 修改 | `backend/package.json` |
+| 修改 | `backend/public/admin/index.html` |
+| 修改 | `backend/public/admin/style.css` |
+| 修改 | `backend/seeds/catalog.mjs` |
+| 修改 | `backend/seeds/create-admin.mjs` |
+| 修改 | `backend/seeds/seed.mjs` |
+| 修改 | `backend/src/algorithms/recommend.ts` |
+| 修改 | `backend/src/index.ts` |
+| 修改 | `backend/src/repositories/catalog.ts` |
+| 修改 | `backend/src/repositories/loans.ts` |
+| 修改 | `backend/src/routes/admin.ts` |
+| 修改 | `backend/src/routes/borrows.ts` |
+| 修改 | `backend/src/routes/catalog.ts` |
+| 删除 | `backend/src/routes/notifications.ts` |
+| 修改 | `backend/src/routes/readers.ts` |
+| 新增 | `backend/src/routes/settings.ts` |
+| 新增 | `backend/src/services/campus-date.ts` |
+| 删除 | `backend/src/services/loan-time.ts` |
+| 删除 | `backend/src/services/reminders.ts` |
+| 修改 | `backend/tests/api.integration.mjs` |
+| 新增 | `backend/tests/campus-date.test.ts` |
+| 删除 | `backend/tests/loan-time.test.ts` |
+| 修改 | `backend/tests/recommend.test.ts` |
 
-自动化测试使用模拟数据，界面验收在上述系统版本进行。正式签名和其他设备的运行需要在对应环境验收。
+#### 项目文档
+
+| 操作 | 文件 |
+| --- | --- |
+| 修改 | `初版.md` |
+| 修改 | `docs/api.md` |
+| 修改 | `docs/architecture.md` |
+| 修改 | `docs/database.md` |
+| 修改 | `docs/deployment.md` |
+| 修改 | `docs/figures/architecture.svg` |
+| 修改 | `docs/figures/database.svg` |
+| 修改 | `docs/recommendation.md` |
+| 修改 | `docs/reminder.md` |
+| 修改 | `docs/requirements.md` |
+| 修改 | `docs/testing.md` |
+| 修改 | `README.md` |

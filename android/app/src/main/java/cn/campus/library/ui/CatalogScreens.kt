@@ -74,53 +74,63 @@ private data class ShelfBook(val book: Book, val detail: String = book.author)
 
 @Composable
 internal fun HomeScreen(
-    repository: LibraryRepository, book: (String) -> Unit, loan: (String) -> Unit,
+    repository: LibraryRepository, account: String, book: (String) -> Unit, loan: (String) -> Unit,
     discover: (DiscoveryJump) -> Unit, preferences: () -> Unit,
 ) {
     val model = resource(load = repository::home)
     RefreshOnMutation(repository) { model.refresh(quiet = true) }
-    ResourceList(model) { home ->
-        item {
-            Surface(onClick = { discover(DiscoveryJump(focus = true)) }, modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.primary)
-                    Text("搜索书名、作者或 ISBN", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+    val active by remember(repository, account) { repository.activeLoans(account) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val today = LocalCampusToday.current
+    val upcoming = active.filter { it.remainingDays(today) in 0..7 }
+    val overdue = active.filter { it.remainingDays(today) < 0 }
+    Column(Modifier.fillMaxSize()) {
+        val summary = upcoming.ifEmpty { overdue }
+        summary.firstOrNull()?.let { alert ->
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                HomeDue(alert, summary.size) { loan(alert.id) }
             }
         }
-        home.upcoming.firstOrNull()?.let { alert ->
-            item { HomeDue(alert, home.upcoming.size) { loan(alert.id) } }
-        }
-        item { SectionTitle("为你推荐", "阅读偏好", preferences) }
-        val featured = home.recommended.firstOrNull()
-        if (featured != null) {
-            item { FeaturedBook(featured) { book(featured.book.id) } }
-            if (home.recommended.size > 1) {
-                item { Shelf(home.recommended.drop(1).map { ShelfBook(it.book, it.reason) }, book) }
-            }
-        } else {
-            item { EmptyPanel("暂无推荐", "逛馆藏") { discover(DiscoveryJump()) } }
-        }
-        if (home.categories.isNotEmpty()) {
-            item { SectionTitle("图书分类", "查看全部") { discover(DiscoveryJump()) } }
+        ResourceList(model, Modifier.weight(1f)) { home ->
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(home.categories, key = { it.id }) { category ->
-                        FilterChip(selected = false, onClick = { discover(DiscoveryJump(category = category.id)) },
-                            label = { Text(category.name) })
+                Surface(onClick = { discover(DiscoveryJump(focus = true)) }, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("搜索书名、作者或 ISBN", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-        }
-        if (home.popular.isNotEmpty()) {
-            item { SectionTitle("热门借阅", "更多") { discover(DiscoveryJump(sort = "popular")) } }
-            item { Shelf(home.popular.map { ShelfBook(it) }, book) }
-        }
-        if (home.recent.isNotEmpty()) {
-            item { SectionTitle("新书上架", "更多") { discover(DiscoveryJump()) } }
-            item { Shelf(home.recent.map { ShelfBook(it) }, book) }
+            item { SectionTitle("为你推荐", "阅读偏好", preferences) }
+            val featured = home.recommended.firstOrNull()
+            if (featured != null) {
+                item { FeaturedBook(featured) { book(featured.book.id) } }
+                if (home.recommended.size > 1) {
+                    item { Shelf(home.recommended.drop(1).map { ShelfBook(it.book, it.reason) }, book) }
+                }
+            } else {
+                item { EmptyPanel("暂无推荐", "找书") { discover(DiscoveryJump()) } }
+            }
+            if (home.categories.isNotEmpty()) {
+                item { SectionTitle("图书分类", "查看全部") { discover(DiscoveryJump()) } }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(home.categories, key = { it.id }) { category ->
+                            FilterChip(selected = false, onClick = { discover(DiscoveryJump(category = category.id)) },
+                                label = { Text(category.name) })
+                        }
+                    }
+                }
+            }
+            if (home.popular.isNotEmpty()) {
+                item { SectionTitle("应用内热门图书", "更多") { discover(DiscoveryJump(sort = "popular")) } }
+                item { Shelf(home.popular.map { ShelfBook(it) }, book) }
+            }
+            item {
+                Text("图书目录使用模拟馆藏数据。", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -128,7 +138,8 @@ internal fun HomeScreen(
 @Composable
 private fun HomeDue(loan: Loan, number: Int, open: () -> Unit) {
     val color = MaterialTheme.colorScheme
-    val overdue = loan.remainingDays < 0
+    val days = loan.remainingDays(LocalCampusToday.current)
+    val overdue = days < 0
     val foreground = if (overdue) color.onErrorContainer else color.onTertiaryContainer
     Surface(onClick = open, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp),
         color = if (overdue) color.errorContainer else color.tertiaryContainer, contentColor = foreground) {
@@ -137,7 +148,7 @@ private fun HomeDue(loan: Loan, number: Int, open: () -> Unit) {
             Icon(Icons.Default.Notifications, null, Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text(loan.book.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(loanStatus(loan), style = MaterialTheme.typography.bodySmall)
+                Text("应还 ${loan.dueDate} · ${loanStatus(loan, days)}", style = MaterialTheme.typography.bodySmall)
             }
             if (number > 1) Text("另有 ${number - 1} 本", style = MaterialTheme.typography.bodySmall)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(19.dp))
@@ -241,10 +252,10 @@ internal fun DiscoverScreen(repository: LibraryRepository, jump: DiscoveryJump?,
                     }
                 }
                 Box {
-                    PickerButton(if (filter.sort == "popular") "热门借阅" else "最近上架") { sortMenu = true }
+                    PickerButton(if (filter.sort == "popular") "应用内热门" else "最近收录") { sortMenu = true }
                     DropdownMenu(sortMenu, { sortMenu = false }) {
-                        DropdownMenuItem({ Text("最近上架") }, { model.select(filter.copy(sort = "newest")); sortMenu = false })
-                        DropdownMenuItem({ Text("热门借阅") }, { model.select(filter.copy(sort = "popular")); sortMenu = false })
+                        DropdownMenuItem({ Text("最近收录") }, { model.select(filter.copy(sort = "newest")); sortMenu = false })
+                        DropdownMenuItem({ Text("应用内热门") }, { model.select(filter.copy(sort = "popular")); sortMenu = false })
                     }
                 }
             }
@@ -252,7 +263,9 @@ internal fun DiscoverScreen(repository: LibraryRepository, jump: DiscoveryJump?,
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val filtered = filter.query.isNotBlank() || filter.category != null
-        PageList(model, if (filtered) "没有符合条件的图书" else "馆藏暂无图书", Modifier.weight(1f),
+        Text("模拟馆藏", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PageList(model, if (filtered) "没有符合条件的图书" else "目录暂无图书", Modifier.weight(1f),
             key = { it.id }, emptyAction = "清空筛选".takeIf { filtered },
             onEmptyAction = { model.select(DiscoveryFilter()) }) { row ->
             Column {
@@ -307,7 +320,7 @@ internal fun BookScreen(repository: LibraryRepository, id: String, open: (String
                 }
             }
             item {
-                MetadataPanel("馆藏", listOf("馆藏位置" to book.location, "可借 / 馆藏" to "${book.availableCopies} / ${book.totalCopies} 本"))
+                MetadataPanel("模拟馆藏", listOf("示例位置" to book.location))
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -347,15 +360,13 @@ internal fun BookScreen(repository: LibraryRepository, id: String, open: (String
                             val loan = details.activeBorrowId
                             if (loan == null) confirming = true else openLoan(loan)
                         }, modifier = Modifier.weight(1f),
-                        enabled = !action.running && (details.activeBorrowId != null ||
-                            (details.book.listed && details.book.availableCopies > 0)),
+                        enabled = !action.running && (details.activeBorrowId != null || details.book.listed),
                     ) {
                         val label = when {
                             action.running -> "正在处理…"
-                            details.activeBorrowId != null -> "查看借阅"
-                            !details.book.listed -> "已下架"
-                            details.book.availableCopies == 0 -> "暂无库存"
-                            else -> "借阅"
+                            details.activeBorrowId != null -> "查看借阅记录"
+                            !details.book.listed -> "目录已停用"
+                            else -> "登记借阅"
                         }
                         Text(label)
                     }
@@ -363,11 +374,9 @@ internal fun BookScreen(repository: LibraryRepository, id: String, open: (String
             }
         }
     }
-    if (confirming && details != null) Confirm("借阅图书", "借阅《${details.book.title}》，借期 ${details.loanDays} 天。",
-        "确认借阅", { confirming = false }) {
-        confirming = false
-        action.start("借阅成功") {
-            val loan = repository.borrow(id)
+    if (confirming && details != null) {
+        RegistrationDialog(repository, details.book, { confirming = false }) { loan ->
+            confirming = false
             model.replace(details.copy(book = loan.book, activeBorrowId = loan.id))
             openLoan(loan.id)
         }

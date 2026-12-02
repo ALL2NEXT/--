@@ -28,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -52,7 +51,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -81,18 +82,30 @@ import cn.campus.library.R
 import cn.campus.library.data.AuthState
 import cn.campus.library.data.Credentials
 import cn.campus.library.data.LibraryRepository
+import cn.campus.library.reminders.CampusDates
 import cn.campus.library.reminders.LoanLink
 import cn.campus.library.reminders.ReminderWork
-import cn.campus.library.reminders.isPreviewNotice
-import kotlinx.coroutines.CancellationException
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.delay
 
 @Composable
 fun LibraryRoot(app: LibraryApplication, pending: LoanLink?, consumeLink: () -> Unit) {
     val repository = app.repository
     val account by repository.auth.collectAsStateWithLifecycle()
     val feedback = remember { SnackbarHostState() }
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumes++ }
+    val today by produceState(CampusDates.today(), resumes) {
+        while (true) {
+            val now = Instant.now()
+            value = CampusDates.today(now)
+            val next = value.plusDays(1).atStartOfDay(CampusDates.zone).toInstant()
+            delay(Duration.between(now, next).toMillis().coerceAtLeast(1))
+        }
+    }
     LaunchedEffect(repository) { repository.restore() }
-    CompositionLocalProvider(LocalFeedback provides feedback) {
+    CompositionLocalProvider(LocalFeedback provides feedback, LocalCampusToday provides today) {
         when (val state = account) {
             AuthState.Loading -> Scaffold { padding ->
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { LoadingPanel() }
@@ -106,9 +119,9 @@ fun LibraryRoot(app: LibraryApplication, pending: LoanLink?, consumeLink: () -> 
 }
 
 private val tabs = listOf(
-    Triple("home", "首页", Icons.Default.Home),
-    Triple("discover", "发现", Icons.Default.Search),
-    Triple("loans", "借阅", Icons.AutoMirrored.Filled.List),
+    Triple("home", "推荐", Icons.Default.Home),
+    Triple("discover", "找书", Icons.Default.Search),
+    Triple("loans", "提醒", Icons.Default.Notifications),
     Triple("account", "我的", Icons.Default.Person),
 )
 
@@ -117,6 +130,7 @@ internal data class PermissionControl(val allowed: Boolean, val request: () -> U
 @Composable
 private fun LibraryNavigation(app: LibraryApplication, signedIn: AuthState.SignedIn, pending: LoanLink?, consume: () -> Unit) {
     val repository = app.repository
+    val account = signedIn.user.id
     val context = LocalContext.current
     val feedback = LocalFeedback.current
     val nav = rememberNavController()
@@ -155,16 +169,10 @@ private fun LibraryNavigation(app: LibraryApplication, signedIn: AuthState.Signe
     fun book(id: String) = open("book/" + id)
     fun loan(id: String) = open("loan/" + id)
 
-    LaunchedEffect(signedIn.user.id) { ReminderWork.start(app) }
     LaunchedEffect(pending) {
         val link = pending ?: return@LaunchedEffect
         if (link.userId == signedIn.user.id) {
             loan(link.loanId)
-            if (link.noticeId != null && !isPreviewNotice(link.noticeId)) {
-                try { repository.read(link.noticeId) } catch (error: Exception) {
-                    if (error is CancellationException) throw error
-                }
-            }
             consume()
         } else {
             consume()
@@ -178,20 +186,17 @@ private fun LibraryNavigation(app: LibraryApplication, signedIn: AuthState.Signe
         }
     }
     val title = when (route) {
-        "home" -> "校园图书"
-        "loans" -> "我的借阅"
+        "home" -> "推荐"
+        "loans" -> "提醒"
         "account" -> "我的"
         "book/{id}" -> "图书详情"
         "loan/{id}" -> "借阅详情"
         "profile" -> "个人资料"
         "favorites" -> "我的收藏"
-        "history" -> "浏览历史"
-        "returned" -> "借阅历史"
         "preferences" -> "阅读偏好"
-        "notices" -> "消息中心"
         "reminders" -> "提醒设置"
         "about" -> "关于应用"
-        else -> "发现图书"
+        else -> "找书"
     }
     Scaffold(
         snackbarHost = { SnackbarHost(feedback) },
@@ -206,11 +211,6 @@ private fun LibraryNavigation(app: LibraryApplication, signedIn: AuthState.Signe
                 navigationIcon = {
                     if (selected == null) IconButton({ nav.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                },
-                actions = {
-                    if (route == "home") IconButton({ open("notices") }) {
-                        Icon(Icons.Default.Notifications, "消息中心")
                     }
                 },
             )
@@ -229,26 +229,27 @@ private fun LibraryNavigation(app: LibraryApplication, signedIn: AuthState.Signe
     ) { padding ->
         NavHost(nav, "home", Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             composable("home") {
-                HomeScreen(repository, ::book, ::loan, ::discover) { open("preferences") }
+                HomeScreen(repository, account, ::book, ::loan, ::discover) { open("preferences") }
             }
             composable("discover") {
                 DiscoverScreen(repository, discoveryJump, { discoveryJump = null }, ::book)
             }
-            composable("loans") { LoansScreen(repository, permission, ::loan) { discover(null) } }
+            composable("loans") {
+                LoansScreen(repository, account, permission, ::loan, { discover(DiscoveryJump(focus = true)) }) {
+                    open("reminders")
+                }
+            }
             composable("account") { AccountScreen(repository, signedIn.user, ::open) }
             composable("book/{id}") { entry ->
                 BookScreen(repository, requireNotNull(entry.arguments?.getString("id")), ::book, ::loan)
             }
             composable("loan/{id}") { entry ->
-                LoanScreen(repository, requireNotNull(entry.arguments?.getString("id")), ::book)
+                LoanScreen(repository, requireNotNull(entry.arguments?.getString("id")), ::book) { nav.popBackStack() }
             }
             composable("profile") { ProfileScreen(repository) }
-            composable("favorites") { PersonalBooks(repository, favorites = true, ::book) { discover(null) } }
-            composable("history") { PersonalBooks(repository, favorites = false, ::book) { discover(null) } }
-            composable("returned") { ReturnedScreen(repository, ::loan) }
+            composable("favorites") { FavoriteBooks(repository, ::book) { discover(null) } }
             composable("preferences") { PreferencesScreen(repository) }
-            composable("notices") { NoticesScreen(repository, ::loan) }
-            composable("reminders") { ReminderSettingsScreen(repository, permission) }
+            composable("reminders") { ReminderSettingsScreen(repository, account, permission) }
             composable("about") { AboutScreen() }
         }
     }
@@ -268,7 +269,8 @@ private fun Authentication(repository: LibraryRepository, modifier: Modifier = M
     var visible by remember { mutableStateOf(false) }
     val action = rememberAction()
     val focus = LocalFocusManager.current
-    val ready = studentNo.trim().length >= 4 && password.length >= 8 && (!register || nickname.isNotBlank())
+    val validStudentNo = studentNo.trim().matches(Regex("[a-zA-Z0-9]{4,24}"))
+    val ready = validStudentNo && password.length >= 8 && (!register || nickname.isNotBlank())
     fun submit() {
         if (!ready) return
         focus.clearFocus()
@@ -286,6 +288,7 @@ private fun Authentication(repository: LibraryRepository, modifier: Modifier = M
                 style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             OutlinedTextField(studentNo, { if (it.length <= 24) studentNo = it }, Modifier.fillMaxWidth(),
                 label = { Text("学号") }, singleLine = true, enabled = !action.running,
+                supportingText = if (studentNo.isNotBlank() && !validStudentNo) ({ Text("使用 4–24 位字母或数字") }) else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next))
             if (register) OutlinedTextField(nickname, { if (it.length <= 30) nickname = it }, Modifier.fillMaxWidth(),
                 label = { Text("昵称") }, singleLine = true, enabled = !action.running,

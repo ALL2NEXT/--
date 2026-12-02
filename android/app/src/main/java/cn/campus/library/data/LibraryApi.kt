@@ -33,21 +33,16 @@ interface LibraryApi {
     @DELETE("api/v1/favorites/{id}") suspend fun unfavorite(@Path("id") id: String): Envelope<FavoriteResult>
     @GET("api/v1/favorites") suspend fun favorites(@Query("page") page: Int): Envelope<Page<Book>>
     @POST("api/v1/behaviors") suspend fun recordView(@Body data: ViewRequest): Envelope<JsonObject>
-    @GET("api/v1/behaviors/history") suspend fun history(@Query("page") page: Int): Envelope<Page<Book>>
     @GET("api/v1/borrows") suspend fun loans(
         @Query("status") status: String, @Query("page") page: Int,
     ): Envelope<Page<Loan>>
     @GET("api/v1/borrows/{id}") suspend fun loan(@Path("id") id: String): Envelope<Loan>
-    @POST("api/v1/borrows") suspend fun borrow(
-        @Header("Idempotency-Key") request: String, @Body data: BookRequest,
+    @GET("api/v1/borrows/snapshot") suspend fun snapshot(): Envelope<LoanSnapshot>
+    @POST("api/v1/borrows") suspend fun registerLoan(
+        @Header("Idempotency-Key") request: String, @Body data: Registration,
     ): Envelope<Loan>
-    @POST("api/v1/borrows/{id}/{action}") suspend fun loanAction(
-        @Header("Idempotency-Key") request: String, @Path("id") id: String, @Path("action") action: String,
-    ): Envelope<Loan>
-    @GET("api/v1/settings/reminders") suspend fun reminderSettings(): Envelope<ReminderSettings>
+    @PATCH("api/v1/borrows/{id}") suspend fun updateDueDate(@Path("id") id: String, @Body data: DueDateUpdate): Envelope<Loan>
+    @PATCH("api/v1/borrows/{id}") suspend fun returnLoan(@Path("id") id: String, @Body data: ReturnDateUpdate): Envelope<Loan>
+    @DELETE("api/v1/borrows/{id}") suspend fun deleteLoan(@Path("id") id: String): Envelope<JsonObject>
     @PUT("api/v1/settings/reminders") suspend fun saveReminders(@Body settings: ReminderSettings): Envelope<ReminderSettings>
-    @GET("api/v1/notifications") suspend fun notices(@Query("page") page: Int): Envelope<Page<Notice>>
-    @POST("api/v1/notifications/sync") suspend fun syncNotices(): Envelope<Notices>
-    @POST("api/v1/notifications/{id}/read") suspend fun readNotice(@Path("id") id: String): Envelope<JsonObject>
-    @POST("api/v1/notifications/debug") suspend fun demoNotice(@Body request: ReminderDemo): Envelope<Notice>
 }

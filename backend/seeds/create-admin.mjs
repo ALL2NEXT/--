@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const account = process.env.CAMPUS_ADMIN_ACCOUNT?.trim().toUpperCase()
-const nickname = process.env.CAMPUS_ADMIN_NAME?.trim() || '馆务管理员'
+const nickname = process.env.CAMPUS_ADMIN_NAME?.trim() || '数据管理员'
 const password = process.env.CAMPUS_ADMIN_PASSWORD
 if (!account || !/^[A-Z0-9]{4,24}$/.test(account) || !password || password.length < 12 ||
     password.length > 96 || nickname.length > 30) {

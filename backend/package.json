@@ -9,16 +9,20 @@
     "build:admin": "esbuild admin/app.ts --bundle --format=esm --target=es2022 --outfile=public/admin/app.js",
     "check": "tsc --noEmit && npm run build:admin",
     "db:migrate": "wrangler d1 migrations apply campus_library --local",
-    "db:seed": "node seeds/seed.mjs",
-    "db:seed:catalog": "node seeds/seed.mjs --catalog-only",
+    "db:seed": "node --experimental-strip-types seeds/seed.mjs",
+    "db:seed:catalog": "node --experimental-strip-types seeds/seed.mjs --catalog-only",
     "db:admin": "node seeds/create-admin.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "test:integration": "node --test tests/api.integration.mjs",
+    "eval:recommend": "node --experimental-strip-types experiments/recommend.mjs",
     "deploy": "npm run build:admin && wrangler deploy --config wrangler.production.toml"
   },
   "dependencies": {
     "hono": "4.13.23",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "miniflare": { "ws": "8.23.1" }
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261127.1",

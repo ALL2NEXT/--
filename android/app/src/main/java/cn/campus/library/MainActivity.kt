@@ -7,11 +7,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import cn.campus.library.reminders.LoanLink
-import cn.campus.library.reminders.ReminderWork
 import cn.campus.library.ui.LibraryRoot
 import cn.campus.library.ui.LibraryTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val link = MutableStateFlow<LoanLink?>(null)
@@ -33,9 +34,9 @@ class MainActivity : ComponentActivity() {
         acceptLink(intent)
     }
 
-    override fun onStart() {
-        super.onStart()
-        ReminderWork.checkNow(this)
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { (application as LibraryApplication).repository.onForeground() }
     }
 
     private fun acceptLink(intent: Intent?) {
@@ -43,6 +44,6 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme != "campus-library" || uri.host != "borrow") return
         val loan = uri.pathSegments.getOrNull(0)?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) } ?: return
         val account = intent.getStringExtra("userId") ?: return
-        link.value = LoanLink(account, loan, uri.pathSegments.getOrNull(1))
+        link.value = LoanLink(account, loan)
     }
 }

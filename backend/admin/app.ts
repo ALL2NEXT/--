@@ -1,16 +1,12 @@
 import type { Book } from '../src/repositories/catalog.ts'
 import type { toLoan } from '../src/repositories/loans.ts'
 import type { Profile } from '../src/routes/auth.ts'
+import { campusDate } from '../src/services/campus-date.ts'
 
 type Page<T> = { items: T[]; page: number; hasMore: boolean }
 type Category = { id: string; name: string; sortOrder: number; bookCount: number }
 type Loan = ReturnType<typeof toLoan> & { studentNo: string; nickname: string }
 type Login = { token: string; user: Profile; expiresAt: number }
-type Dashboard = {
-  summary: { listedBooks: number; outOfStock: number; students: number; activeLoans: number; overdueLoans: number };
-  last7Days: { date: string; count: number }[];
-  popular: { id: string; title: string; count: number }[];
-}
 
 type Child = Node | string
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -31,7 +27,6 @@ function link(label: string, href: string) {
   result.href = href
   return result
 }
-function date(value: number) { return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' }).format(value) }
 
 const login = selectElement<HTMLElement>('login')
 const loginForm = selectElement<HTMLFormElement>('login-form')
@@ -40,7 +35,7 @@ const workspace = selectElement<HTMLDivElement>('workspace')
 const view = selectElement<HTMLElement>('view')
 const editor = selectElement<HTMLDialogElement>('editor')
 const flash = selectElement<HTMLParagraphElement>('flash')
-const titles = { overview: '概览', books: '图书管理', categories: '馆藏分类', users: '用户列表', borrows: '借阅记录' }
+const titles = { books: '模拟馆藏', categories: '图书分类', users: '用户列表', borrows: '借阅记录' }
 type View = keyof typeof titles
 let session: Login | null = restore()
 let flashTimer: number | undefined
@@ -143,7 +138,7 @@ function render() {
   if (!session) return
   if (editor.open) editor.close()
   const [name, query] = location.hash.slice(1).split('?')
-  const current: View = Object.hasOwn(titles, name) ? name as View : 'overview'
+  const current: View = Object.hasOwn(titles, name) ? name as View : 'books'
   const params = new URLSearchParams(query)
   const actions = el('div', 'heading-actions')
   const title = el('h1', '', titles[current])
@@ -155,7 +150,6 @@ function render() {
     else node.removeAttribute('aria-current')
   }
   switch (current) {
-    case 'overview': overview(section, actions); break
     case 'books': books(section, actions, params); break
     case 'categories': categories(section, actions); break
     case 'users': users(section, params); break
@@ -168,46 +162,6 @@ function state(text: string, retry?: () => void) {
   panel.setAttribute('role', 'status')
   if (retry) panel.appendChild(button('重试', retry, 'secondary'))
   return panel
-}
-
-function overview(root: HTMLElement, actions: HTMLElement) {
-  async function reload() {
-    root.replaceChildren(state('正在加载…'))
-    try {
-      const data = await api<Dashboard>('/admin/dashboard')
-      const metrics: [string, number, string, string?][] = [
-        ['在架图书', data.summary.listedBooks, '#books?listing=listed'],
-        ['暂无可借', data.summary.outOfStock, '#books?listing=listed&stock=none'],
-        ['学生账号', data.summary.students, '#users?role=student'],
-        ['当前借阅', data.summary.activeLoans, '#borrows?status=active'],
-        ['逾期借阅', data.summary.overdueLoans, '#borrows?status=overdue', 'attention'],
-      ]
-      const indicators = el('div', 'metrics', ...metrics.map(([label, count, href, modifier]) => {
-        const cell = link('', href)
-        cell.className = 'metric ' + (modifier ?? '')
-        cell.replaceChildren(el('span', '', label), el('strong', '', count.toLocaleString('zh-CN')))
-        return cell
-      }))
-      const maximum = Math.max(1, ...data.last7Days.map(day => day.count))
-      const chart = el('ol', 'chart', ...data.last7Days.map(day => {
-        const time = el('time', '', day.date.slice(5))
-        time.dateTime = day.date
-        const bar = el('meter')
-        bar.max = maximum
-        bar.value = day.count
-        bar.setAttribute('aria-hidden', 'true')
-        return el('li', '', time, bar, el('span', 'numeric', String(day.count)))
-      }))
-      const rank = el('ol', 'rank', ...data.popular.map(book =>
-        el('li', '', button(book.title, () => { location.hash = 'books?' + searchParams({ q: book.title }) }),
-          el('span', 'numeric', `${book.count} 次`))))
-      root.replaceChildren(indicators, el('div', 'overview',
-        el('section', 'panel', el('h2', '', '近七天借阅'), chart),
-        el('section', 'panel', el('h2', '', '近七天热门'), data.popular.length ? rank : state('近七天暂无借阅'))))
-    } catch (error) { root.replaceChildren(state(message(error), reload)) }
-  }
-  actions.appendChild(button('刷新', reload, 'secondary'))
-  void reload()
 }
 
 function field(name: string, label: string, value: string | number = '', options: {
@@ -349,18 +303,16 @@ function books(root: HTMLElement, actions: HTMLElement, params: URLSearchParams)
       const categoryOptions: [string, string][] = options.map(category => [category.id, category.name])
       const filter = filters('书名、作者或 ISBN', params.get('q') ?? '',
         choice('categoryId', '分类', [['', '全部分类'], ...categoryOptions], params.get('categoryId') ?? ''),
-        choice('listing', '上架状态', [['all', '全部'], ['listed', '在架'], ['unlisted', '已下架']], params.get('listing') ?? 'all'),
-        choice('stock', '库存', [['all', '全部'], ['none', '暂无可借']], params.get('stock') ?? 'all'),
-        choice('sort', '排序', [['newest', '最近上架'], ['popular', '热门借阅']], params.get('sort') ?? 'newest'))
+        choice('listing', '目录状态', [['all', '全部'], ['listed', '已启用'], ['unlisted', '已停用']], params.get('listing') ?? 'all'))
       const reload = listing<Book>(root, filter, '/admin/books',
-        ['图书', '分类', '可借 / 馆藏', '状态', '操作'], book => [
+        ['图书', '分类', '标签', '状态', '操作'], book => [
           el('div', '', el('strong', '', book.title), el('small', '', book.author + ' · ' + book.isbn)),
-          book.categoryName, `${book.availableCopies} / ${book.totalCopies}`,
-          badge(book.listed ? '在架' : '已下架', book.listed ? '' : 'neutral'),
-          el('div', 'actions', button('编辑', () => edit(book)), button(book.listed ? '下架' : '上架', () => {
-            const action = book.listed ? '下架' : '上架'
+          book.categoryName, book.tags.join('、') || '—',
+          badge(book.listed ? '已启用' : '已停用', book.listed ? '' : 'neutral'),
+          el('div', 'actions', button('编辑', () => edit(book)), button(book.listed ? '停用' : '启用', () => {
+            const action = book.listed ? '停用' : '启用'
             openEditor(action + '图书', [el('p', '', `确认${action}《${book.title}》？`,
-              book.listed ? '已有借阅仍可归还。' : '上架后学生可以搜索并借阅。')], '确认' + action,
+              book.listed ? '已有借阅记录仍可查看和修改。' : '启用后图书进入搜索和推荐目录。')], '确认' + action,
               () => api('/admin/books/' + book.id + '/listing', 'PATCH', { listed: !book.listed }),
               () => { reload(); announce('已' + action) }, book.listed)
           }, book.listed ? 'danger' : 'quiet')),
@@ -375,15 +327,14 @@ function books(root: HTMLElement, actions: HTMLElement, params: URLSearchParams)
           field('publisher', '出版社', book?.publisher, { required: true, max: 100 }),
           field('isbn', 'ISBN', book?.isbn, { required: true, max: 24 }),
           choice('categoryId', '分类', [['', '请选择'], ...categoryOptions], book?.categoryId, true),
-          field('location', '馆藏位置', book?.location, { required: true, max: 100 }),
-          field('totalCopies', '馆藏总量', book?.totalCopies ?? 1, { required: true, type: 'number' }),
+          field('location', '模拟馆藏位置', book?.location, { required: true, max: 100 }),
           field('tags', '标签（用逗号分隔）', book?.tags.join('，'), { max: 380, wide: true }),
           field('coverUrl', '封面 HTTPS 链接（选填）', book?.coverUrl ?? '', { type: 'url', max: 500, wide: true }),
           field('description', '简介', book?.description, { required: true, max: 3000, wide: true, multiline: true }),
         ], book ? '保存' : '新增', values => {
           const inputs = Object.fromEntries(values)
           return api('/admin/books' + (book ? '/' + book.id : ''), book ? 'PUT' : 'POST', {
-            ...inputs, coverUrl: String(inputs.coverUrl).trim() || null, totalCopies: Number(inputs.totalCopies),
+            ...inputs, coverUrl: String(inputs.coverUrl).trim() || null,
             tags: String(inputs.tags).split(/[,，]/).map(tag => tag.trim()).filter(Boolean),
           })
         }, () => { reload(); announce(book ? '图书已更新' : '图书已新增') })
@@ -399,7 +350,7 @@ function categories(root: HTMLElement, actions: HTMLElement) {
     root.replaceChildren(state('正在加载…'))
     try {
       const items = await api<Category[]>('/admin/categories')
-      root.replaceChildren(items.length ? table(['分类名称', '显示顺序', '在架图书', '操作'], items.map(category => [
+      root.replaceChildren(items.length ? table(['分类名称', '显示顺序', '启用图书', '操作'], items.map(category => [
         category.name, String(category.sortOrder), String(category.bookCount), el('div', 'actions',
           button('编辑', () => edit(category)),
           button('删除', () => openEditor('删除分类', [el('p', '', `确认删除「${category.name}」？`)], '确认删除',
@@ -426,7 +377,7 @@ function users(root: HTMLElement, params: URLSearchParams) {
     [['all', '全部角色'], ['student', '学生'], ['admin', '管理员']], params.get('role') ?? 'all')),
   '/admin/users', ['昵称', '学号 / 账号', '角色', '学院与专业', '注册日期', '操作'], user => [
     user.nickname, user.studentNo, badge(user.role === 'student' ? '学生' : '管理员'),
-    [user.college, user.major].filter(Boolean).join(' · ') || '—', date(user.createdAt),
+    [user.college, user.major].filter(Boolean).join(' · ') || '—', campusDate(user.createdAt),
     user.role === 'student' ? link('查看借阅', '#borrows?' + searchParams({ userId: user.id, q: user.studentNo })) : '—',
   ], '没有符合条件的用户')
 }
@@ -442,12 +393,24 @@ function borrows(root: HTMLElement, params: URLSearchParams) {
     filter.appendChild(id)
     filter.appendChild(link('查看全部用户记录', '#borrows'))
   }
-  listing<Loan>(root, filter, '/admin/borrows', ['图书', '借阅人', '借阅日期', '应还日期', '归还日期', '状态'], loan => [
-    loan.book.title, el('div', '', loan.nickname, el('small', '', loan.studentNo)), date(loan.borrowedAt),
-    date(loan.dueAt), loan.returnedAt != null ? date(loan.returnedAt) : '—',
-    loan.status === 'overdue' ? badge(`逾期 ${-loan.remainingDays} 天`, 'overdue') :
-      loan.status === 'returned' ? badge('已归还', 'neutral') : badge(loan.remainingDays === 0 ? '今天到期' : '借阅中'),
+  const reload = listing<Loan>(root, filter, '/admin/borrows', ['图书', '登记人', '借阅日期', '应还日期', '归还日期', '状态', '操作'], loan => [
+    loan.book.title, el('div', '', loan.nickname, el('small', '', loan.studentNo)), loan.borrowedDate,
+    loan.dueDate, loan.returnedDate ?? '—', loanStatus(loan),
+    loan.returnedDate ? '—' : button('修改应还日期', () => openEditor('修改应还日期', [
+      el('p', 'wide', `《${loan.book.title}》 · ${loan.nickname}`),
+      field('dueDate', '应还日期', loan.dueDate, { required: true, type: 'date' }),
+    ], '保存', values => api('/admin/borrows/' + loan.id, 'PATCH', { dueDate: values.get('dueDate') }),
+    () => { reload(); announce('应还日期已更新') })),
   ], '没有符合条件的借阅记录')
+}
+
+function loanStatus(loan: Loan) {
+  if (loan.returnedDate) return badge('已归还', 'neutral')
+  const today = campusDate()
+  if (loan.dueDate === today) return badge('今天到期')
+  if (loan.dueDate > today) return badge('借阅中')
+  const days = (Date.parse(today) - Date.parse(loan.dueDate)) / 86400000
+  return badge(`逾期 ${days} 天`, 'overdue')
 }
 
 document.querySelector('.skip-link')?.addEventListener('click', event => { event.preventDefault(); view.focus() })

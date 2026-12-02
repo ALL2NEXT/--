@@ -17,11 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -82,10 +79,7 @@ internal fun AccountScreen(repository: LibraryRepository, user: User, open: (Str
         }
         item {
             AccountLink("我的收藏", Icons.Default.FavoriteBorder) { open("favorites") }
-            AccountLink("借阅历史", Icons.Default.DateRange) { open("returned") }
-            AccountLink("浏览历史", Icons.AutoMirrored.Filled.List) { open("history") }
             AccountLink("阅读偏好", Icons.Default.Star) { open("preferences") }
-            AccountLink("消息中心", Icons.Default.Notifications) { open("notices") }
             AccountLink("提醒设置", Icons.Default.Settings) { open("reminders") }
             AccountLink("关于应用", Icons.Default.Info) { open("about") }
         }
@@ -210,10 +204,10 @@ internal fun PreferencesScreen(repository: LibraryRepository) {
 }
 
 @Composable
-internal fun PersonalBooks(repository: LibraryRepository, favorites: Boolean, open: (String) -> Unit, discover: () -> Unit) {
-    val model = pager(Unit) { _, number -> if (favorites) repository.favorites(number) else repository.history(number) }
+internal fun FavoriteBooks(repository: LibraryRepository, open: (String) -> Unit, discover: () -> Unit) {
+    val model = pager(Unit) { _, number -> repository.favorites(number) }
     RefreshOnMutation(repository) { model.refresh(quiet = true) }
-    PageList(model, if (favorites) "还没有收藏图书" else "还没有浏览记录", key = { it.id },
+    PageList(model, "还没有收藏图书", key = { it.id },
         emptyAction = "查找图书", onEmptyAction = discover) { row ->
         Column {
             BookRow(row) { open(row.id) }
@@ -227,6 +221,7 @@ internal fun AboutScreen() {
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Text("校园图书", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
-        Text("高校图书推荐与借阅提醒毕业设计。馆藏和借阅为模拟业务。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("高校图书推荐与借阅提醒毕业设计。目录采用模拟馆藏数据。请在学校图书馆办理借还，在 App 登记借阅并接收提醒。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

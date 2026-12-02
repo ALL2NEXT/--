@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { collections, demoBooks } from './catalog.mjs'
+import { campusDate } from '../src/services/campus-date.ts'
 
 const day = 86400000
 const now = Date.now()
@@ -27,10 +28,11 @@ for (const [index, [id, name]] of collections.entries()) insert('categories', [i
 
 const books = demoBooks(now)
 for (const book of books) {
-  const description = `${book.title}围绕「${book.tag}」整理了循序渐进的章节和案例，适合课外阅读与入门参考。此条记录为毕业设计模拟馆藏。`
-  insert('books', [book.id, book.title, book.author, book.publisher, book.isbn, book.category,
-    description, book.location, null, book.total, book.total, 0, 1, book.createdAt])
-  for (const tag of [book.theme, book.tag]) {
+  sql.push(`INSERT OR IGNORE INTO books
+    (id, title, author, publisher, isbn, category_id, description, location, cover_url, created_at)
+    VALUES (${tuple([book.id, book.title, book.author, book.publisher, book.isbn, book.category,
+    book.description, book.location, null, book.createdAt])});`)
+  for (const tag of book.tags) {
     insert('book_tags', [tag])
     insert('book_tag_relations', [book.id, tag])
   }
@@ -41,7 +43,7 @@ if (!catalogOnly) {
     ['demo-student', '20260001', 'CampusDemo26!', 'student', '林同学', '信息工程学院', '软件工程'],
     ['demo-reader2', '20260002', 'CampusDemo26!', 'student', '陈同学', '文学院', '汉语言文学'],
     ['demo-reader3', '20260003', 'CampusDemo26!', 'student', '沈同学', '理学院', '应用物理'],
-    ['demo-admin', 'ADMIN001', 'LibraryAdmin26!', 'admin', '馆务管理员', '', ''],
+    ['demo-admin', 'ADMIN001', 'LibraryAdmin26!', 'admin', '数据管理员', '', ''],
   ]
   for (const [id, studentNo, password, role, name, college, major] of accounts) {
     insert('users', [id, studentNo, passwordHash(password), role, name, null, college, major, now - 90 * day])
@@ -50,7 +52,9 @@ if (!catalogOnly) {
 
   function loan(id, userId, bookId, started, due, returned) {
     sql.push(`INSERT INTO borrow_records
-      SELECT ${tuple([id, userId, bookId, id, started, due, returned, 0])}
+      (id, user_id, book_id, request_key, borrowed_date, due_date, registered_due_date, returned_date, created_at, updated_at)
+      SELECT ${tuple([id, userId, bookId, id, campusDate(started), campusDate(due), campusDate(due),
+      returned == null ? null : campusDate(returned), started, returned ?? started])}
       WHERE NOT EXISTS (SELECT 1 FROM borrow_records WHERE id = ${quote(id)});`)
   }
   loan('demo-loan-soon', 'demo-student', 'demo-001', now - 27 * day, now + 3 * day, null)
@@ -67,7 +71,6 @@ if (!catalogOnly) {
   for (const categoryId of ['computer', 'design']) insert('user_preferences', ['demo-student', categoryId])
   for (const bookId of ['demo-003', 'demo-043']) {
     insert('favorites', ['demo-student', bookId, now - day])
-    insert('user_behaviors', ['demo-student', `favorite:${bookId}`, bookId, 'favorite', now - day])
   }
   for (const bookId of ['demo-005', 'demo-041', 'demo-022']) {
     insert('user_behaviors', ['demo-student', `seed-view:${bookId}`, bookId, 'view', now - 2 * day])

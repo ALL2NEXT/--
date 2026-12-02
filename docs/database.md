@@ -1,135 +1,37 @@
-# 数据库设计
+# 数据库与版本迁移
 
-[查看可缩放 ER 图](figures/database.svg)
+![D1 主要实体与外键](figures/database.svg)
 
-```mermaid
-erDiagram
-  USERS ||--o{ SESSIONS : owns
-  USERS ||--o{ BORROW_RECORDS : borrows
-  USERS ||--o{ BORROW_ACTIONS : requests
-  USERS ||--o{ FAVORITES : saves
-  USERS ||--o{ USER_BEHAVIORS : performs
-  USERS ||--o{ USER_PREFERENCES : selects
-  USERS ||--o| REMINDER_SETTINGS : configures
-  USERS ||--o{ NOTIFICATIONS : receives
-  CATEGORIES ||--o{ BOOKS : classifies
-  CATEGORIES ||--o{ USER_PREFERENCES : appears_in
-  BOOKS ||--o{ BOOK_TAG_RELATIONS : uses
-  BOOK_TAGS ||--o{ BOOK_TAG_RELATIONS : labels
-  BOOKS ||--o{ BORROW_RECORDS : records
-  BOOKS ||--o{ FAVORITES : appears_in
-  BOOKS ||--o{ USER_BEHAVIORS : appears_in
-  BORROW_RECORDS ||--o{ BORROW_ACTIONS : changes_through
-  BORROW_RECORDS ||--o{ REMINDER_RECORDS : triggers
-  REMINDER_RECORDS ||--o| NOTIFICATIONS : creates
-  USERS {
-    text id PK
-    text student_no UK
-    text password_hash
-    text role
-  }
-  SESSIONS {
-    text token_hash PK
-    text user_id FK
-    integer expires_at
-  }
-  CATEGORIES {
-    text id PK
-    text name UK
-    integer sort_order
-  }
-  BOOKS {
-    text id PK
-    text isbn UK
-    text category_id FK
-    integer total_copies
-    integer available_copies
-    integer is_listed
-  }
-  BOOK_TAGS {
-    text name PK
-  }
-  BOOK_TAG_RELATIONS {
-    text book_id PK, FK
-    text tag PK, FK
-  }
-  BORROW_RECORDS {
-    text id PK
-    text user_id FK
-    text book_id FK
-    text request_key
-    integer due_at
-    integer returned_at
-    integer renewal_count
-  }
-  BORROW_ACTIONS {
-    text user_id PK, FK
-    text request_key PK
-    text borrow_id FK
-    text action
-  }
-  FAVORITES {
-    text user_id PK, FK
-    text book_id PK, FK
-  }
-  USER_BEHAVIORS {
-    text user_id PK, FK
-    text event_key PK
-    text book_id FK
-    text kind
-  }
-  USER_PREFERENCES {
-    text user_id PK, FK
-    text category_id PK, FK
-  }
-  REMINDER_SETTINGS {
-    text user_id PK, FK
-    integer enabled
-    integer stages
-  }
-  REMINDER_RECORDS {
-    text borrow_id PK, FK
-    integer due_at PK
-    integer stage PK
-  }
-  NOTIFICATIONS {
-    text id PK
-    text user_id FK
-    text borrow_id FK
-    integer due_at FK
-    integer stage FK
-    integer read_at
-    integer resolved_at
-  }
-  LIBRARY_RULES {
-    integer id PK
-    integer loan_days
-    integer active_limit
-    integer renewal_limit
-    integer renewal_days
-  }
-  AUTH_RATE_LIMITS {
-    text rate_key PK
-    integer attempts
-    integer expires_at
-  }
-```
+## D1 数据表
 
-数据库使用 UTC Unix 毫秒。学生端和管理后台按设备时区格式化日期，逾期判定以馆务日历为准。迁移文件包含实际字段、外键、索引、触发器和默认规则。 [0001_library.sql](../backend/migrations/0001_library.sql)
-
-| 约束 | 实现 |
+| 数据表 | 用途与约束 |
 | --- | --- |
-| 库存边界 | `0 ≤ available_copies ≤ total_copies`。管理员修改馆藏总数时保留正在借出的数量 |
-| 借阅 | 同一事务内校验图书状态、可借库存、账号上限，并扣减库存和记录借阅行为 |
-| 归还 | 仅第一次将 `returned_at` 从空值设为归还时间，库存随写入恢复一次 |
-| 续借 | 校验记录所有权、未归还、未逾期和次数上限，从原应还日延长 |
-| 幂等 | 借阅单和续借、归还命令分别使用账号加请求号。部分唯一索引阻止同一读者重复在借同一本 |
-| 提醒去重 | 一个借阅、应还时间、节点组合最多生成一项提醒和一条消息。归还或续借会将旧消息标记为已更新 |
-| 会话 | 数据库保存 Token 的 SHA-256 摘要和过期时间。密码使用带随机盐的 scrypt |
+| `users`、`sessions`、`auth_rate_limits` | 学号唯一，按角色鉴权。会话保存令牌摘要和过期时间，频率限制独立计数 |
+| `categories`、`books` | 每本书属于一个分类，ISBN 唯一，`is_listed` 控制目录可见性 |
+| `book_tags`、`book_tag_relations` | 目录标签及去重的图书标签关联 |
+| `favorites`、`user_preferences` | 当前收藏和主动选择的分类，各自以用户和关联项去重 |
+| `user_behaviors` | 浏览按账号、图书和上海自然日合并。保留历史事件，现行收藏及借阅信号分别读取当前收藏和有效借阅登记 |
+| `borrow_records` | 借阅登记及历史。部分唯一索引限制同一用户、同一本书只有一条当前有效记录 |
+| `reminder_settings` | 按账号保存开关和五位节点位图，位顺序为 7、3、1、0、逾期 |
 
-默认规则位于 `library_rules` 的第 1 行。下列命令把本地借阅期限设为 30 天、同时在借上限设为 5、续借上限设为 1、每次延长 15 天。配置影响之后的操作，已写入的应还日期保持原值。
+借阅记录的 `borrowed_date`、`due_date`、`returned_date` 使用 `YYYY-MM-DD`。归还日为空表示未归还。创建和更新时间使用 Unix 毫秒。外键关联登记用户与图书。应还日和已填归还日最早为借阅日，归还之日可晚于应还日。
 
-```powershell
-cd backend
-npx.cmd wrangler d1 execute campus_library --local --command "UPDATE library_rules SET loan_days=30, active_limit=5, renewal_limit=1, renewal_days=15 WHERE id=1"
-```
+`request_key` 与 `registered_due_date` 对应首次登记的幂等请求，`due_date` 可独立修改。删除错误登记设置 `deleted_at`，以保留同一请求键的防重信息。删除后的记录从学生和管理员查询、快照、图书热度和推荐画像中排除。
+
+## D1 从 0001 升级
+
+1. 原迁移 `0001_library.sql` 保持原样。新安装按顺序应用原迁移和 `0002_loan_records.sql`。
+2. `0002_loan_records.sql` 兼容原版库存结构及已部署过的精简结构。先复制书目及其收藏、标签、行为关联，再替换旧表。原有位置保留，缺少位置字段的目录记录为「未收录」。有效登记数按图书即时统计。
+3. 借阅表通过中间表转换。借阅、应还及归还时间戳按原校区 UTC+8 日期约定转换。有创建及更新时间的记录保留其时间。缺少这些字段时，创建时间沿用借阅时间，更新时间取原借阅、实际归还和最近改期流水时间的最大值。幂等校验的初始日期沿用迁移时的应还日，缺失请求键由登记 ID 补齐。
+4. 保留用户、会话、分类、书目、标签、收藏、偏好、历史行为、借阅历史与提醒开关。缺少提醒设置的旧库补建该表。删除原馆务规则、库存触发器、借还流水和服务器提醒表、触发器。
+5. 本地新库和包含旧数据的增量升级均使用隔离 D1 验证。远程部署前的备份、校验和切换见[部署](deployment.md)。
+
+## Room 从 1 升级到 2
+
+| 本地表 | 主键 | 保存内容 |
+| --- | --- | --- |
+| `cached_loans` | `userId, id` | 当前记录、书目显示所需数据、借阅日、应还日和服务端时间戳 |
+| `reminder_state` | `userId` | 开关、节点位图、设置待上传状态、最近成功时间和最近尝试失败标记 |
+| `sent_notices` | `userId, id` | 已成功投递节点和发送时间。迁移记录的发送时间可为空 |
+
+Room 迁移将旧去重键中的应还时间戳转换为上海业务日期，保留同一设备上的提醒去重。首次同步填充借阅缓存与提醒设置。完整快照在一个 Room 事务内更新；失败时沿用已有缓存。账号切换后只查询新账号分区并移除旧账号的系统通知。

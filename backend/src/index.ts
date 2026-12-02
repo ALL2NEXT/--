@@ -7,8 +7,8 @@ import { admin } from './routes/admin.ts'
 import { auth } from './routes/auth.ts'
 import { borrows } from './routes/borrows.ts'
 import { books, categoryRoutes, recommendations } from './routes/catalog.ts'
-import { notifications, settings } from './routes/notifications.ts'
 import { behaviors, favorites, users } from './routes/readers.ts'
+import { settings } from './routes/settings.ts'
 
 const app = new Hono<AppEnv>({ strict: false })
 app.use('*', secureHeaders({
@@ -43,7 +43,6 @@ api.route('/borrows', borrows)
 api.route('/users', users)
 api.route('/favorites', favorites)
 api.route('/behaviors', behaviors)
-api.route('/notifications', notifications)
 api.route('/settings', settings)
 api.route('/admin', admin)
 api.all('*', () => { throw new ApiError(404, 'NOT_FOUND', '接口不存在') })

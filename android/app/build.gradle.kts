@@ -8,6 +8,7 @@ plugins {
 }
 
 val debugApi = providers.gradleProperty("campus.debugApi").orElse("http://10.0.2.2:8787/")
+val debugAppIdSuffix = providers.gradleProperty("campus.debugAppIdSuffix")
 val releaseApi = providers.gradleProperty("campus.releaseApi")
 
 fun apiUrl(raw: String, httpsOnly: Boolean): String {
@@ -26,8 +27,9 @@ android {
         applicationId = "cn.campus.library"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
@@ -36,6 +38,7 @@ android {
     }
     buildTypes {
         debug {
+            applicationIdSuffix = debugAppIdSuffix.orNull
             buildConfigField("String", "API_BASE_URL", apiUrl(debugApi.get(), false))
         }
         release {
@@ -68,7 +71,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.navigation:navigation-compose:2.9.5")
     implementation("androidx.room:room-runtime:2.8.3")
-    implementation("androidx.room:room-ktx:2.8.3")
     ksp("androidx.room:room-compiler:2.8.3")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
@@ -77,4 +79,7 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
 }

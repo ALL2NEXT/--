@@ -67,15 +67,15 @@ import cn.campus.library.data.Loan
 import cn.campus.library.data.Page
 import cn.campus.library.data.readableError
 import coil3.compose.AsyncImage
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import cn.campus.library.reminders.CampusDates
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 internal val PagePadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp)
 internal val LocalFeedback = compositionLocalOf<SnackbarHostState> { error("SnackbarHostState missing") }
+internal val LocalCampusToday = compositionLocalOf { CampusDates.today() }
 
 @Composable
 internal fun <T> resource(key: String? = null, initial: T? = null, load: suspend () -> T): ResourceModel<T> =
@@ -295,21 +295,17 @@ internal fun BookRow(book: Book, open: () -> Unit) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(book.author + " · " + book.categoryName, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (book.availableCopies > 0) "可借 ${book.availableCopies} 本" else "暂无可借",
-                color = if (book.availableCopies > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(19.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-internal fun localDate(epoch: Long): String = dateFormat.format(Instant.ofEpochMilli(epoch).atZone(ZoneId.systemDefault()))
+internal fun Loan.remainingDays(today: LocalDate) = CampusDates.remaining(dueDate, today)
 
-internal fun loanStatus(loan: Loan): String = when {
-    loan.returnedAt != null -> "已归还"
-    loan.remainingDays < 0 -> "已逾期 ${-loan.remainingDays} 天"
-    loan.remainingDays == 0 -> "今天到期"
-    else -> "剩余 ${loan.remainingDays} 天"
+internal fun loanStatus(loan: Loan, days: Int): String = when {
+    loan.returnedDate != null -> "已归还"
+    days < 0 -> "已逾期 ${-days} 天"
+    days == 0 -> "今天到期"
+    else -> "剩余 $days 天"
 }

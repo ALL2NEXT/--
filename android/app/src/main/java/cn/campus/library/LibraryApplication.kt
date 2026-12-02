@@ -8,8 +8,10 @@ import cn.campus.library.reminders.ReminderDatabase
 
 class LibraryApplication : Application() {
     val notifier by lazy { LibraryNotifier(this) }
-    val repository by lazy { LibraryRepository(this, notifier) }
-    val ledger by lazy {
-        Room.databaseBuilder(this, ReminderDatabase::class.java, "borrow-reminders.db").build().ledger()
+    val repository by lazy { LibraryRepository(this, notifier, reminderDatabase) }
+    private val reminderDatabase by lazy {
+        Room.databaseBuilder(this, ReminderDatabase::class.java, "borrow-reminders.db")
+            .addMigrations(ReminderDatabase.MIGRATION_1_2)
+            .build()
     }
 }
