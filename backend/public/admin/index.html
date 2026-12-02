@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>馆务管理 · 校园图书</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/admin/style.css">
+  <script src="/admin/app.js" type="module"></script>
+</head>
+<body>
+  <main class="login" id="login">
+    <form id="login-form" class="login-card">
+      <div class="brand login-brand"><span class="brand-icon" aria-hidden="true"></span><span>校园图书</span></div>
+      <h1>馆务登录</h1>
+      <label>管理员账号<input name="studentNo" autocomplete="username" required maxlength="24"></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="96"></label>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button class="primary" type="submit">登录</button>
+    </form>
+  </main>
+  <div class="workspace" id="workspace" hidden>
+    <a class="skip-link" href="#view">跳到主要内容</a>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-icon" aria-hidden="true"></span><span>校园图书<small>馆务管理</small></span></div>
+      <nav aria-label="管理模块">
+        <a href="#overview" data-view="overview">概览</a>
+        <a href="#books" data-view="books">图书管理</a>
+        <a href="#categories" data-view="categories">馆藏分类</a>
+        <a href="#users" data-view="users">用户列表</a>
+        <a href="#borrows" data-view="borrows">借阅记录</a>
+      </nav>
+    </aside>
+    <header class="topbar">
+      <div class="account"><span id="account-name"></span><button id="logout" class="quiet">退出</button></div>
+    </header>
+    <main id="view" class="view" tabindex="-1"></main>
+  </div>
+  <dialog id="editor" aria-labelledby="editor-title"></dialog>
+  <p id="flash" class="flash" role="status" hidden></p>
+</body>
+</html>

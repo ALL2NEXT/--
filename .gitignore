@@ -1,0 +1,16 @@
+node_modules/
+backend/.wrangler/
+backend/public/admin/app.js
+backend/.dev.vars*
+backend/wrangler.production.toml
+backend/seeds/.generated/
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
+android/.idea/
+*.jks
+*.keystore
+*.iml
+*.log
+.DS_Store

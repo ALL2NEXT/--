@@ -1,0 +1,19 @@
+name = "campus-library-local"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+send_metrics = false
+
+[vars]
+APP_ENV = "development"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "campus_library"
+database_id = "00000000-0000-4000-8000-000000000001"
+migrations_dir = "migrations"

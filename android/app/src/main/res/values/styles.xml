@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.CampusLibrary" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8F9F3</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
